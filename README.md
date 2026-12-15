@@ -1,0 +1,15 @@
+# Vera bot — magicpin AI Challenge submission
+
+**Approach.** An HTTP bot (FastAPI, 5 required endpoints + optional `/v1/teardown`) with a `compose(category, merchant, trigger, customer)` core.
+1. **Router by `trigger.kind`** (26 kinds, merchant-facing and customer-facing). Each kind has a fact-grounded template that anchors on a verifiable number/date/source from the contexts (e.g. *"JIDA Oct 2026, p.14: 2,100-patient study… 124 high-risk adult patients"*), states *why now*, and ends with exactly one CTA.
+2. **Optional LLM rewrite** (any of Anthropic/OpenAI/Gemini/DeepSeek/Groq/OpenRouter, temperature 0). The model sees the trimmed 4 contexts + the template draft and must keep to facts. Output is **validated** — every number must exist in the contexts, no category taboo words, valid CTA shape, no fluff openers — else we fall back to the template. Results are cached so identical inputs give identical output (determinism).
+3. **Voice/language:** dentists → clinical-peer English; other categories → Hindi-English mix when `languages` includes `hi`; customer messages follow `language_pref` and are sent as `merchant_on_behalf`.
+4. **Reply handler** (`conversation.py`): auto-reply detection (canned phrases or verbatim repeats → one nudge, wait 24h, then end), explicit opt-out → end, frustration → one-line apology, "later/kal" → wait, off-topic (GST etc.) → polite decline + back to thread, **commitment ("yes / let's do it / join") → immediate action mode** (draft + single CONFIRM, never another qualifying question), customer slot picks → booking confirmation with the exact slot.
+5. **Restraint:** one message per merchant/customer per tick, suppression-key dedupe, expiry check, stop after 3 unanswered nudges, empty `actions` when nothing is worth sending.
+6. **Adaptive context:** contexts are versioned in memory; a newer version replaces the old one atomically, so injected digests/performance/customers are used on the next compose.
+
+**Reliability.** `/v1/tick` and `/v1/reply` can never 500 (empty actions / short `wait` on any internal error); template failures fall back to a safe generic message; optional `PERSIST_FILE` restores contexts after a restart; `/v1/teardown` wipes everything. `tests/quality_audit.py` composes all 100 triggers and checks grounding (no invented numbers), taboo words, CTA shape and language; `tests/smoke_test.py` replays the judge's auto-reply / intent / hostile / off-topic scenarios plus confirm, cancel, identity and pricing curveballs.
+
+**Tradeoffs.** Templates favour safety (no hallucination) over flair; the LLM layer adds flair but is gated by validation. State is in-memory (single worker) — simple and fast, lost on restart. Several generated triggers carry only `placeholder` payloads, so for those the bot derives facts from the merchant/customer records and refuses to invent details (e.g. no fake slot times).
+
+**What would help most.** Real conversation outcomes per trigger kind (to tune CTAs), per-merchant offer performance, and merchant-level review text/ratings (not only theme counts) for sharper social-proof lines.
